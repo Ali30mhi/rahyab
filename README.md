@@ -6,7 +6,7 @@
 
 [فارسی](README.fa.md)
 
-**One command, and pip, npm, go, docker and apt work again in Iran, even during an internet shutdown.**
+**One command, and pip, uv, npm, pnpm, yarn, go, composer, docker, apt, apk and pacman work again in Iran, even during an internet shutdown.**
 
 rahyab tests every known mirror *for real*, checks that each one is up to date, picks the best one and configures your tools. Everything is reversible with `rahyab undo`.
 
@@ -21,9 +21,10 @@ Here IranServer is the **fastest** apt mirror, but it's **11 days behind**. A to
 - **Built for shutdowns.** When the international internet is down, rahyab notices within 3 seconds and uses Iranian mirrors only. The mirror list is built in, so it needs nothing from outside Iran.
 - **Real requests, not ping.** It asks each mirror for exactly what your package manager would, and checks the answer. For Docker it does the real pull handshake (token, then manifest). For Go it also checks the checksum database, without which `go get` fails during a shutdown.
 - **Freshness, not just speed.** Compares package versions and apt release dates. Mirrors more than 2 days behind are skipped, and between two close mirrors the fresher one wins.
-- **Fallbacks.** Docker gets up to 3 mirrors and Go gets 2, so one mirror going down doesn't break your build.
+- **Fallbacks.** Docker and pacman get up to 3 mirrors and Go gets 2, so one mirror going down doesn't break your build.
 - **No change for the sake of change.** If the official source is the best (e.g. on a VPN), it keeps it.
 - **Safe.** Undo info is saved before anything is touched, files are written atomically, and if Docker won't start with the new config it's rolled back. Security repos and third-party apt repos (Docker's, PPAs) are never touched.
+- **Clear output.** Colored results, a progress spinner while mirrors are tested, plain text in pipes and CI (`--no-color` or `NO_COLOR=1` turn colors off).
 - **Single binary** for Linux, macOS and Windows. No Python.
 
 ## Install
@@ -52,13 +53,26 @@ The result must match the line for that file in `checksums.txt`. Then on Linux/m
 
 ```
 rahyab doctor            # what's blocked? (changes nothing)
-rahyab fix               # pip, npm, go (your user settings)
-sudo rahyab fix          # docker, apt (system settings)
+rahyab fix               # pip, uv, npm, pnpm, yarn, go, composer (your user settings)
+sudo rahyab fix          # docker, apt, apk, pacman (system settings)
 rahyab fix pip npm       # only these
 rahyab fix --dry-run     # show what would change
-rahyab status            # current settings
-rahyab undo              # restore (sudo rahyab undo for docker/apt)
+rahyab status            # current settings (rahyab status npm: just one)
+rahyab mirrors           # list known mirrors
+rahyab mirrors --test    # test them from here (changes nothing)
+rahyab undo              # restore (sudo rahyab undo for system tools)
 rahyab undo npm          # restore just one tool
+```
+
+Flags can go anywhere: `rahyab --no-proxy doctor` works, and so do `--timeout 5s` and `--timeout 5`.
+
+**Tab completion:**
+
+```
+source <(rahyab completion bash)                              # bash (add to ~/.bashrc)
+source <(rahyab completion zsh)                               # zsh  (add to ~/.zshrc)
+rahyab completion fish > ~/.config/fish/completions/rahyab.fish
+rahyab completion powershell | Out-String | Invoke-Expression # PowerShell (add to $PROFILE)
 ```
 
 **On a VPN?** By default rahyab tests the same route your tools use (including `HTTP(S)_PROXY`), so the result works for you right now. Add `--no-proxy` to test the direct Iranian network instead.
@@ -69,7 +83,7 @@ rahyab undo npm          # restore just one tool
 rahyab fix pip apt --print --no-proxy
 ```
 
-**Settings not taking effect?** `PIP_INDEX_URL`, `NPM_CONFIG_REGISTRY` and `GOPROXY` in your shell override config files. rahyab tells you when one is set.
+**Settings not taking effect?** Variables like `PIP_INDEX_URL`, `UV_DEFAULT_INDEX`, `NPM_CONFIG_REGISTRY`, `YARN_REGISTRY`, `GOPROXY` and `COMPOSER_REPO_PACKAGIST` in your shell override config files. rahyab tells you when one is set.
 
 ## During an internet shutdown
 
@@ -81,13 +95,19 @@ rahyab fix pip apt --print --no-proxy
 
 ## Supported
 
-| Tool   | Automatic | Notes                                                       |
-|--------|-----------|-------------------------------------------------------------|
-| pip    | ✅        | user config, no root                                        |
-| npm    | ✅        | user config, no root                                        |
-| go     | ✅        | `GOPROXY`, with a fallback mirror                           |
-| docker | ✅ Linux  | up to 3 mirrors; Docker Desktop: shows the setting to paste |
-| apt    | ✅ Linux  | Ubuntu/Debian main archive, needs sudo                      |
+| Tool     | Automatic | Notes                                                       |
+|----------|-----------|-------------------------------------------------------------|
+| pip      | ✅        | user config, no root                                        |
+| uv       | ✅        | `index-url` in your `uv.toml`, no root                      |
+| npm      | ✅        | user config, no root                                        |
+| pnpm     | ✅        | user config, no root                                        |
+| yarn     | ✅        | yarn 1 and yarn 2+ (`npmRegistryServer`), no root           |
+| go       | ✅        | `GOPROXY`, with a fallback mirror                           |
+| composer | ✅        | global `repos.packagist`, no root                           |
+| docker   | ✅ Linux  | up to 3 mirrors; Docker Desktop: shows the setting to paste |
+| apt      | ✅ Linux  | Ubuntu/Debian main archive, needs sudo                      |
+| apk      | ✅ Linux  | Alpine `/etc/apk/repositories`, needs root                  |
+| pacman   | ✅ Linux  | up to 3 mirrors on top of the Arch mirrorlist, needs sudo   |
 
 ## Contributing
 
