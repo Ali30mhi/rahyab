@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"text/tabwriter"
 	"time"
 )
 
@@ -29,12 +28,15 @@ type Mirror struct {
 type MirrorList map[string][]Mirror
 
 var upstream = map[string]Mirror{
-	"pypi":   {"Official (pypi.org)", "https://pypi.org/simple/"},
-	"npm":    {"Official (npmjs)", "https://registry.npmjs.org/"},
-	"go":     {"Official (proxy.golang.org)", "https://proxy.golang.org"},
-	"docker": {"Official (Docker Hub)", "https://registry-1.docker.io"},
-	"ubuntu": {"Official (archive.ubuntu.com)", "http://archive.ubuntu.com/ubuntu"},
-	"debian": {"Official (deb.debian.org)", "http://deb.debian.org/debian"},
+	"pypi":      {"Official (pypi.org)", "https://pypi.org/simple/"},
+	"npm":       {"Official (npmjs)", "https://registry.npmjs.org/"},
+	"go":        {"Official (proxy.golang.org)", "https://proxy.golang.org"},
+	"docker":    {"Official (Docker Hub)", "https://registry-1.docker.io"},
+	"ubuntu":    {"Official (archive.ubuntu.com)", "http://archive.ubuntu.com/ubuntu"},
+	"debian":    {"Official (deb.debian.org)", "http://deb.debian.org/debian"},
+	"composer":  {"Official (packagist.org)", "https://repo.packagist.org"},
+	"alpine":    {"Official (dl-cdn.alpinelinux.org)", "https://dl-cdn.alpinelinux.org/alpine"},
+	"archlinux": {"Official (geo.mirror.pkgbuild.com)", "https://geo.mirror.pkgbuild.com"},
 }
 
 func parseMirrors(data []byte) (MirrorList, error) {
@@ -131,6 +133,16 @@ func probe(c *http.Client, kind string, m Mirror, codename string) Result {
 		target = join(m.URL, "golang.org/x/text/@latest")
 	case "ubuntu", "debian":
 		target = join(m.URL, "dists/"+codename+"-updates/Release")
+	case "composer":
+		target = join(m.URL, "packages.json")
+	case "alpine":
+		rel := codename
+		if rel == "" {
+			rel = "latest-stable"
+		}
+		target = join(m.URL, rel+"/main/"+alpineArch()+"/APKINDEX.tar.gz")
+	case "archlinux":
+		target = join(m.URL, "lastsync")
 	default:
 		r.Status = "unknown kind " + kind
 		return r
@@ -184,6 +196,26 @@ func probe(c *http.Client, kind string, m Mirror, codename string) Result {
 			return r
 		}
 		r.Date = t
+	case "composer":
+		var doc map[string]interface{}
+		if json.Unmarshal(body, &doc) != nil || (doc["packages"] == nil && doc["metadata-url"] == nil) {
+			r.Status = "unexpected response"
+			return r
+		}
+	case "alpine":
+		// APKINDEX.tar.gz is gzip: check the magic bytes, not an HTML error page.
+		if len(body) < 2 || body[0] != 0x1f || body[1] != 0x8b {
+			r.Status = "unexpected response"
+			return r
+		}
+	case "archlinux":
+		// lastsync holds the Unix time of the mirror's last sync.
+		sec, err := strconv.ParseInt(strings.TrimSpace(string(body)), 10, 64)
+		if err != nil {
+			r.Status = "unexpected response"
+			return r
+		}
+		r.Date = time.Unix(sec, 0)
 	}
 	r.OK, r.Status = true, "ok"
 	if r.NoSumDB {
@@ -287,6 +319,7 @@ func probeAll(c *http.Client, kind string, list []Mirror, codename string) []Res
 		wg.Add(1)
 		go func(i int, m Mirror) {
 			defer wg.Done()
+			defer tick()
 			r := probe(c, kind, m, codename)
 			if r.OK {
 				if r2 := probe(c, kind, m, codename); r2.OK && r2.Latency < r.Latency {
@@ -346,17 +379,17 @@ func markStale(res []Result) {
 }
 
 func printResults(title string, res []Result) {
-	fmt.Printf("\n== %s ==\n", title)
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Printf("\n%s\n", bold("== "+title+" =="))
+	var rows [][]string
 	for _, r := range res {
-		mark := "✗"
+		mark := badMark()
 		switch {
 		case r.Skipped:
-			mark = "-"
+			mark = gray("-")
 		case r.OK && r.Stale:
-			mark = "!"
+			mark = warnMark()
 		case r.OK:
-			mark = "✓"
+			mark = okMark()
 		}
 		extra := r.Version
 		if !r.Date.IsZero() {
@@ -369,9 +402,9 @@ func printResults(title string, res []Result) {
 		if r.Latency > 0 {
 			lat = r.Latency.Round(time.Millisecond).String()
 		}
-		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n", mark, r.Name, lat, r.Status, extra)
+		rows = append(rows, []string{mark, r.Name, lat, r.Status, gray(extra)})
 	}
-	w.Flush()
+	printTable(os.Stdout, "  ", rows)
 }
 
 func releaseDate(body []byte) (time.Time, bool) {

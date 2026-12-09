@@ -16,8 +16,14 @@ import (
 var errManual = errors.New("manual step required")
 
 type adapter struct {
-	kind      string
-	keep      int // how many mirrors to configure: the best, then fallbacks
+	kind   string
+	keep   int  // how many mirrors to configure: the best, then fallbacks
+	system bool // changes system files: needs root on Linux, undo info kept in /var/lib
+	// detect returns the mirror kind and a probe context for this system
+	// (e.g. apt: "ubuntu" + release codename). forPrint: the commands are
+	// for another machine, so fall back to sensible defaults if possible.
+	// Optional; without it kind is used and the context is empty.
+	detect    func(forPrint bool) (kind, ctx string, err error)
 	available func() error
 	current   func() string
 	snapshot  func() (prev string, had bool)
@@ -27,22 +33,33 @@ type adapter struct {
 	printCmd  func(urls []string) string
 }
 
-var toolOrder = []string{"pip", "npm", "go", "docker", "apt"}
+// toolOrder is the order tools are shown and fixed in: per-user ones first.
+var toolOrder = []string{"pip", "uv", "npm", "pnpm", "yarn", "go", "composer", "docker", "apt", "apk", "pacman"}
 
 var adapters = map[string]adapter{
-	"pip":    pipAdapter(),
-	"npm":    npmAdapter(),
-	"go":     goAdapter(),
-	"docker": dockerAdapter(),
-	"apt":    aptAdapter(),
+	"pip":      pipAdapter(),
+	"uv":       uvAdapter(),
+	"npm":      npmAdapter(),
+	"pnpm":     pnpmAdapter(),
+	"yarn":     yarnAdapter(),
+	"go":       goAdapter(),
+	"composer": composerAdapter(),
+	"docker":   dockerAdapter(),
+	"apt":      aptAdapter(),
+	"apk":      apkAdapter(),
+	"pacman":   pacmanAdapter(),
 }
 
 // Environment variables beat config files: if one is set, `pip config set`
 // and friends succeed but change nothing.
 var overrideEnv = map[string][]string{
-	"pip": {"PIP_INDEX_URL"},
-	"npm": {"NPM_CONFIG_REGISTRY", "npm_config_registry"},
-	"go":  {"GOPROXY"},
+	"pip":      {"PIP_INDEX_URL"},
+	"uv":       {"UV_DEFAULT_INDEX", "UV_INDEX_URL"},
+	"npm":      {"NPM_CONFIG_REGISTRY", "npm_config_registry"},
+	"pnpm":     {"NPM_CONFIG_REGISTRY", "npm_config_registry", "PNPM_CONFIG_REGISTRY", "pnpm_config_registry"},
+	"yarn":     {"YARN_REGISTRY", "YARN_NPM_REGISTRY_SERVER"},
+	"go":       {"GOPROXY"},
+	"composer": {"COMPOSER_REPO_PACKAGIST"},
 }
 
 func envOverride(tool string) string {
@@ -55,7 +72,17 @@ func envOverride(tool string) string {
 }
 
 func run(name string, args ...string) (string, error) {
+	return runIn("", name, args...)
+}
+
+// runIn runs a command in dir ("" = here). Tools like yarn pick their
+// version and config from the directory they run in.
+func runIn(dir, name string, args ...string) (string, error) {
+	if name == "" {
+		return "", errors.New("command not found")
+	}
 	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -88,6 +115,20 @@ func describe(urls []string) string {
 	return strings.Join(urls, ", ")
 }
 
+// isDefault reports whether v is empty or one of a tool's built-in
+// defaults: then there is nothing to restore on undo, just unset.
+func isDefault(v string, defaults ...string) bool {
+	if strings.TrimSpace(v) == "" || v == "undefined" {
+		return true
+	}
+	for _, d := range defaults {
+		if normURL(v) == normURL(d) {
+			return true
+		}
+	}
+	return false
+}
+
 func pipBin() string {
 	for _, b := range []string{"pip3", "pip"} {
 		if _, err := exec.LookPath(b); err == nil {
@@ -116,8 +157,10 @@ func pipAdapter() adapter {
 			return nil
 		},
 		current: get,
+		// Only the user file is changed, so only its value is saved: a
+		// value from /etc/pip.conf must not be copied into it on undo.
 		snapshot: func() (string, bool) {
-			v := get()
+			v, _ := run(pipBin(), "config", "--user", "get", "global.index-url")
 			return v, v != ""
 		},
 		value: first,
@@ -139,23 +182,28 @@ func pipAdapter() adapter {
 	}
 }
 
-func npmAdapter() adapter {
+const npmDefaultRegistry = "https://registry.npmjs.org/"
+
+// npmLikeAdapter covers npm and pnpm, which share the "registry" key.
+func npmLikeAdapter(bin string) adapter {
 	get := func() string {
-		v, _ := run("npm", "config", "get", "registry")
+		v, _ := run(bin, "config", "get", "registry")
 		return v
 	}
 	setOne := func(u string) error {
-		_, err := run("npm", "config", "set", "registry", u)
+		_, err := run(bin, "config", "set", "registry", u)
 		return err
 	}
 	return adapter{
 		kind:      "npm",
 		keep:      1,
-		available: need("npm"),
+		available: need(bin),
 		current:   get,
 		snapshot: func() (string, bool) {
+			// `npm config get` prints the default when nothing is set;
+			// saving that would pin it in ~/.npmrc on undo.
 			v := get()
-			return v, v != ""
+			return v, !isDefault(v, npmDefaultRegistry)
 		},
 		value: first,
 		set:   func(urls []string) error { return setOne(urls[0]) },
@@ -163,14 +211,17 @@ func npmAdapter() adapter {
 			if had {
 				return setOne(prev)
 			}
-			_, err := run("npm", "config", "delete", "registry")
+			_, err := run(bin, "config", "delete", "registry")
 			return err
 		},
 		printCmd: func(urls []string) string {
-			return "npm config set registry " + urls[0]
+			return bin + " config set registry " + urls[0]
 		},
 	}
 }
+
+func npmAdapter() adapter  { return npmLikeAdapter("npm") }
+func pnpmAdapter() adapter { return npmLikeAdapter("pnpm") }
 
 const goDefaultProxy = "https://proxy.golang.org,direct"
 
@@ -220,6 +271,7 @@ func dockerAdapter() adapter {
 	return adapter{
 		kind:      "docker",
 		keep:      3, // dockerd tries registry-mirrors in order
+		system:    true,
 		available: need("docker"),
 		current: func() string {
 			b, err := os.ReadFile(dockerDaemon)
@@ -244,16 +296,7 @@ func dockerAdapter() adapter {
 			if err := needRoot(); err != nil {
 				return err
 			}
-			var err error
-			if had {
-				err = writeFileAtomic(dockerDaemon, []byte(prev), 0o644)
-			} else {
-				err = os.Remove(dockerDaemon)
-				if errors.Is(err, os.ErrNotExist) {
-					err = nil
-				}
-			}
-			if err != nil {
+			if err := restoreFile(dockerDaemon, prev, had); err != nil {
 				return err
 			}
 			return restartDocker()
@@ -301,11 +344,7 @@ func dockerSet(urls []string) error {
 	}
 	if err := restartDocker(); err != nil {
 		// Put the old file back so Docker comes up again.
-		if hadPrev {
-			_ = writeFileAtomic(dockerDaemon, prev, 0o644)
-		} else {
-			_ = os.Remove(dockerDaemon)
-		}
+		_ = restoreFile(dockerDaemon, string(prev), hadPrev)
 		_ = restartDocker()
 		return fmt.Errorf("Docker didn't start with the new config, rolled back: %v", err)
 	}
@@ -331,6 +370,25 @@ func needRoot() error {
 	return nil
 }
 
+// restoreFile puts back a file's saved content, or removes it if it
+// didn't exist before rahyab.
+func restoreFile(path, prev string, had bool) error {
+	if had {
+		return writeFileAtomic(path, []byte(prev), filePerm(path))
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func filePerm(p string) os.FileMode {
+	if fi, err := os.Stat(p); err == nil {
+		return fi.Mode().Perm()
+	}
+	return 0o644
+}
+
 // ---- undo state ----
 
 type change struct {
@@ -343,7 +401,7 @@ type change struct {
 // System-wide settings are changed with sudo; keeping their undo info in
 // root's home would hide it from a plain `rahyab undo` or `rahyab status`.
 func isSystemTool(tool string) bool {
-	return runtime.GOOS == "linux" && (tool == "docker" || tool == "apt")
+	return runtime.GOOS == "linux" && adapters[tool].system
 }
 
 func stateStores() []bool {
@@ -389,12 +447,17 @@ func saveState(system bool, st map[string]change) error {
 		return nil
 	}
 	b, _ := json.MarshalIndent(st, "", "  ")
-	return writeFileAtomic(p, b, 0o644)
+	// The saved originals can include private registry URLs with tokens.
+	return writeFileAtomic(p, b, 0o600)
 }
 
 // writeFileAtomic never leaves a half-written file behind, even if the
-// process dies mid-write.
+// process dies mid-write. A symlink is followed, so the file it points to
+// is replaced and the link stays a link.
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -458,6 +521,6 @@ func applyChange(tool string, ad adapter, urls []string) error {
 		}
 		return err
 	}
-	fmt.Printf("  ✓ %s now uses %s\n", tool, describe(urls))
+	fmt.Printf("  %s %s now uses %s\n", okMark(), tool, describe(urls))
 	return nil
 }

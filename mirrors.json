@@ -39,5 +39,11 @@
     {"name": "IranServer", "url": "https://mirror.iranserver.com/debian"},
     {"name": "Shatel", "url": "https://mirror.shatel.ir/debian"},
     {"name": "Runflare", "url": "https://mirror-linux.runflare.com/debian"}
+  ],
+  "alpine": [
+    {"name": "ArvanCloud", "url": "https://mirror.arvancloud.ir/alpine"}
+  ],
+  "archlinux": [
+    {"name": "ArvanCloud", "url": "https://mirror.arvancloud.ir/archlinux"}
   ]
 }

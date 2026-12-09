@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,6 +22,7 @@ type options struct {
 	force   bool
 	offline bool
 	help    bool
+	test    bool
 	timeout time.Duration
 	mirrors string
 	tools   []string
@@ -28,12 +31,18 @@ type options struct {
 const usage = `rahyab - fix package downloads in Iran with one command
 
 Usage:
-  rahyab doctor            check what is blocked (changes nothing)
-  rahyab fix [tool...]     test mirrors and switch to the best one
-                           tools: pip npm go docker apt (default: all installed)
-  rahyab status            show current settings
-  rahyab undo [tool...]    restore what rahyab changed
+  rahyab doctor              check what is blocked (changes nothing)
+  rahyab fix [tool...]       test mirrors and switch to the best one
+  rahyab status              show current settings
+  rahyab undo [tool...]      restore what rahyab changed
+  rahyab mirrors [tool...]   list known mirrors (--test to probe them, changes nothing)
+  rahyab completion SHELL    print shell completion (bash, zsh, fish, powershell)
   rahyab version
+
+Tools:
+  pip uv npm pnpm yarn go composer    your user settings, no sudo
+  docker apt apk pacman               system settings, need sudo (Linux)
+  With no tools named, every installed one is used.
 
 Flags:
   -y, --yes          don't ask for confirmation
@@ -42,16 +51,53 @@ Flags:
   --force            undo: restore even if you changed the setting yourself since
   --no-proxy         ignore the proxy/VPN and test the direct connection
   --offline          don't fetch the latest mirror list, use the built-in or cached one
-  --timeout=10s      timeout per request (--timeout 10s works too)
+  --timeout=10s      timeout per request (--timeout 10s and --timeout 10 work too)
   --mirrors=FILE     use a custom mirrors.json
+  --no-color         plain output (also: NO_COLOR=1)
+
+Examples:
+  rahyab doctor
+  rahyab fix                       pip, npm, go... for you
+  sudo rahyab fix                  docker and apt for the whole system
+  rahyab fix pip apt --print       commands to paste into a Dockerfile
+  rahyab undo npm
 `
+
+// valueFlags take the next argument as their value when written without "=".
+var valueFlags = map[string]bool{"--timeout": true, "--mirrors": true}
+
+// splitCommand finds the command among the arguments, so flags can come
+// before it too: `rahyab --no-proxy doctor` works like `rahyab doctor --no-proxy`.
+func splitCommand(args []string) (string, []string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if valueFlags[a] {
+			i++
+			continue
+		}
+		if !strings.HasPrefix(a, "-") {
+			rest := append(append([]string{}, args[:i]...), args[i+1:]...)
+			return a, rest
+		}
+	}
+	// No command: `rahyab --version`, `rahyab -h` and the like.
+	for _, a := range args {
+		switch a {
+		case "-v", "--version":
+			return "version", nil
+		case "-h", "--help":
+			return "help", nil
+		}
+	}
+	return "", args
+}
 
 func parseArgs(args []string) (options, error) {
 	o := options{timeout: 10 * time.Second}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		// "--timeout 5s" means the same as "--timeout=5s".
-		if a == "--timeout" || a == "--mirrors" {
+		if valueFlags[a] {
 			if i+1 >= len(args) {
 				return o, fmt.Errorf("%s needs a value", a)
 			}
@@ -65,6 +111,8 @@ func parseArgs(args []string) (options, error) {
 			o.yes = true
 		case a == "--no-proxy":
 			noProxy = true
+		case a == "--no-color":
+			colorOn = false
 		case a == "--dry-run":
 			o.dryRun = true
 		case a == "--print":
@@ -73,19 +121,21 @@ func parseArgs(args []string) (options, error) {
 			o.force = true
 		case a == "--offline":
 			o.offline = true
+		case a == "--test":
+			o.test = true
 		case strings.HasPrefix(a, "--timeout="):
-			d, err := time.ParseDuration(strings.TrimPrefix(a, "--timeout="))
+			d, err := parseTimeout(strings.TrimPrefix(a, "--timeout="))
 			if err != nil {
-				return o, fmt.Errorf("bad --timeout: %v", err)
-			}
-			if d <= 0 {
-				return o, fmt.Errorf("--timeout must be greater than zero")
+				return o, err
 			}
 			o.timeout = d
 		case strings.HasPrefix(a, "--mirrors="):
 			o.mirrors = strings.TrimPrefix(a, "--mirrors=")
+			if o.mirrors == "" {
+				return o, fmt.Errorf("--mirrors needs a file")
+			}
 		case strings.HasPrefix(a, "-"):
-			return o, fmt.Errorf("unknown flag %s", a)
+			return o, fmt.Errorf("unknown flag %s (see rahyab --help)", a)
 		default:
 			o.tools = append(o.tools, strings.ToLower(a))
 		}
@@ -93,41 +143,77 @@ func parseArgs(args []string) (options, error) {
 	return o, nil
 }
 
+// parseTimeout accepts Go durations ("5s", "1m") and plain seconds ("5").
+func parseTimeout(s string) (time.Duration, error) {
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		n, nerr := strconv.Atoi(s)
+		if nerr != nil {
+			return 0, fmt.Errorf("bad --timeout %q: use e.g. 10s or 1m", s)
+		}
+		d = time.Duration(n) * time.Second
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("--timeout must be greater than zero")
+	}
+	return d, nil
+}
+
+// buildVersion reports the module version for `go install ...@v1.2.3`
+// builds, which don't get -X main.version from the release workflow.
+func buildVersion() string {
+	if version != "dev" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+	return version
+}
+
 func main() {
-	if len(os.Args) < 2 {
+	initColor()
+	version = buildVersion()
+	cmd, rest := splitCommand(os.Args[1:])
+	if cmd == "" {
 		fmt.Print(usage)
 		os.Exit(2)
 	}
-	o, err := parseArgs(os.Args[2:])
+	o, err := parseArgs(rest)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(2)
+		fail(err, 2)
 	}
-	if o.help {
+	if o.help || cmd == "help" {
 		fmt.Print(usage)
 		return
 	}
-	switch os.Args[1] {
+	switch cmd {
 	case "doctor":
 		err = runDoctor(o)
 	case "fix":
 		err = runFix(o)
 	case "status":
-		err = runStatus()
+		err = runStatus(o)
 	case "undo":
 		err = runUndo(o)
-	case "version", "--version", "-v":
+	case "mirrors", "list":
+		err = runMirrors(o)
+	case "completion":
+		err = runCompletion(o.tools)
+	case "version":
 		fmt.Println("rahyab", version)
-	case "help", "--help", "-h":
-		fmt.Print(usage)
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", os.Args[1], usage)
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", cmd, usage)
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		fail(err, 1)
 	}
+}
+
+func fail(err error, code int) {
+	fmt.Fprintln(os.Stderr, red("error:"), err)
+	os.Exit(code)
 }
 
 func confirm(o options, question string) bool {
@@ -135,7 +221,11 @@ func confirm(o options, question string) bool {
 		return true
 	}
 	fmt.Printf("%s [y/N] ", question)
-	line, _ := stdin.ReadString('\n')
+	line, err := stdin.ReadString('\n')
+	if err != nil && line == "" {
+		// No terminal and nothing piped in: end the prompt line, answer no.
+		fmt.Println()
+	}
 	line = strings.ToLower(strings.TrimSpace(line))
 	return line == "y" || line == "yes"
 }

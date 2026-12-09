@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"text/tabwriter"
 	"time"
 )
 
@@ -51,23 +50,23 @@ func runDoctor(o options) error {
 			r := row{name: ch.name, lat: d.Round(time.Millisecond).String()}
 			switch {
 			case err != nil:
-				r.verdict = "✗ " + shortErr(err)
+				r.verdict = badMark() + " " + shortErr(err)
 			case ch.anyAnswer || code < 400:
-				r.verdict = "✓ ok"
+				r.verdict = okMark() + " ok"
 			case code == 403 || code == 451:
-				r.verdict = fmt.Sprintf("✗ HTTP %d (blocked)", code)
+				r.verdict = badMark() + fmt.Sprintf(" HTTP %d (blocked)", code)
 			default:
-				r.verdict = fmt.Sprintf("? HTTP %d", code)
+				r.verdict = warnMark() + fmt.Sprintf(" HTTP %d", code)
 			}
 			rows[i] = r
 		}(i, ch)
 	}
 	wg.Wait()
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	var table [][]string
 	for _, r := range rows {
-		fmt.Fprintf(w, "  %s\t%s\t%s\n", r.name, r.verdict, r.lat)
+		table = append(table, []string{r.name, r.verdict, gray(r.lat)})
 	}
-	w.Flush()
+	printTable(os.Stdout, "  ", table)
 
 	if host != "" && !dnsWorks(host) {
 		fmt.Println("\n  " + dnsHint)
@@ -160,6 +159,11 @@ func runFix(o options) error {
 		// a full timeout, and going tool by tool would add those up.
 		c := newClient(o.timeout)
 		plans := make([]plan, len(todo))
+		total := 0
+		for _, t := range todo {
+			total += 2 + len(ml[adapters[t].kind]) // official + mirrors; apt's kind is a guess
+		}
+		prog := startProgress("testing mirrors", total)
 		var wg sync.WaitGroup
 		for i, t := range todo {
 			wg.Add(1)
@@ -169,6 +173,7 @@ func runFix(o options) error {
 			}(i, t)
 		}
 		wg.Wait()
+		prog.finish()
 		for _, p := range plans {
 			if err := apply(o, p, online); err != nil {
 				fmt.Printf("  %s: %v\n", p.tool, err)
@@ -206,13 +211,13 @@ func prepare(c *http.Client, o options, ml MirrorList, tool string, online bool)
 		}
 	}
 	p.kind = ad.kind
-	if tool == "apt" {
-		kind, codename, err := detectApt()
+	if ad.detect != nil {
+		kind, ctx, err := ad.detect(o.print)
 		if err != nil {
 			p.err = err
 			return p
 		}
-		p.kind, p.codename = kind, codename
+		p.kind, p.codename = kind, ctx
 	}
 	p.official = officialFor(tool, p.kind)
 	list := ml[p.kind]
@@ -258,7 +263,7 @@ func apply(o options, p plan, online bool) error {
 		return nil
 	}
 	if cur := p.ad.current(); !(p.tool == "apt" && cur == "") && sameURL(cur, best.URL, p.official.URL) {
-		fmt.Printf("  ✓ already using the best option (%s)\n", best.Name)
+		fmt.Printf("  %s already using the best option (%s)\n", okMark(), best.Name)
 		shutdownNotes(p, best, online)
 		return nil
 	}
@@ -280,28 +285,34 @@ func apply(o options, p plan, online bool) error {
 	return applyChange(p.tool, p.ad, urls)
 }
 
-func runStatus() error {
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+func runStatus(o options) error {
+	if err := checkTools(o.tools); err != nil {
+		return err
+	}
+	var rows [][]string
 	for _, t := range toolOrder {
+		if len(o.tools) > 0 && !contains(o.tools, t) {
+			continue
+		}
 		ad := adapters[t]
 		var val string
 		switch {
 		case ad.available() != nil:
-			val = "not available"
+			val = gray("not installed")
 		case t == "apt" && ad.current() == "":
 			val = "(main archive not recognized, see /etc/apt/sources.list.d)"
 		default:
 			val = ad.current()
 			if val == "" {
-				val = "(default)"
+				val = gray("(default)")
 			}
 		}
 		if ov := envOverride(t); ov != "" {
-			val += "   [overridden by " + ov + "]"
+			val += "   " + yellow("[overridden by "+ov+"]")
 		}
-		fmt.Fprintf(w, "  %s\t%s\n", t, val)
+		rows = append(rows, []string{bold(t), val})
 	}
-	w.Flush()
+	printTable(os.Stdout, "  ", rows)
 
 	var names []string
 	for _, sys := range stateStores() {
@@ -347,7 +358,7 @@ func runUndo(o options) error {
 			// Don't clobber a setting the user changed by hand after rahyab.
 			if ch.Set != nil && !o.force {
 				if cur := ad.current(); normURL(cur) != normURL(*ch.Set) {
-					fmt.Printf("  ! %s was changed after rahyab (now %q); skipped. Use --force to restore it anyway.\n", t, cur)
+					fmt.Printf("  %s %s was changed after rahyab (now %q); skipped. Use --force to restore it anyway.\n", warnMark(), t, cur)
 					continue
 				}
 			}
@@ -356,13 +367,13 @@ func runUndo(o options) error {
 				continue
 			}
 			if err := ad.restore(ch.Prev, ch.Had); err != nil {
-				fmt.Printf("  ✗ %s: %v\n", t, err)
+				fmt.Printf("  %s %s: %v\n", badMark(), t, err)
 				failed = true
 				continue
 			}
 			delete(st, t)
 			changed = true
-			fmt.Printf("  ✓ %s restored\n", t)
+			fmt.Printf("  %s %s restored\n", okMark(), t)
 		}
 		if changed {
 			if err := saveState(sys, st); err != nil {
@@ -440,4 +451,100 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// runMirrors lists the known mirrors per tool; with --test it probes them
+// too. Either way nothing is changed.
+func runMirrors(o options) error {
+	if err := checkTools(o.tools); err != nil {
+		return err
+	}
+	ml, err := loadMirrors(o.mirrors, o.offline, o.timeout)
+	if err != nil {
+		return err
+	}
+	tools := o.tools
+	if len(tools) == 0 {
+		tools = toolOrder
+	}
+
+	// Tools that share a registry (pip and uv, npm/pnpm/yarn) share a list.
+	type group struct {
+		kind, ctx string
+		tools     []string
+	}
+	var groups []*group
+	byKind := map[string]*group{}
+	add := func(kind, ctx, tool string) {
+		if g, ok := byKind[kind]; ok {
+			if !contains(g.tools, tool) {
+				g.tools = append(g.tools, tool)
+			}
+			return
+		}
+		g := &group{kind: kind, ctx: ctx, tools: []string{tool}}
+		byKind[kind] = g
+		groups = append(groups, g)
+	}
+	for _, t := range tools {
+		ad := adapters[t]
+		if ad.detect == nil {
+			add(ad.kind, "", t)
+			continue
+		}
+		if kind, ctx, err := ad.detect(true); err == nil {
+			add(kind, ctx, t)
+		} else if t == "apt" {
+			// Not on Debian/Ubuntu here: show both lists.
+			add("ubuntu", "", t)
+			add("debian", "", t)
+		}
+	}
+
+	if !o.test {
+		for _, g := range groups {
+			fmt.Printf("\n%s\n", bold("== "+strings.Join(g.tools, ", ")+" ("+g.kind+") =="))
+			rows := [][]string{{gray(upstream[g.kind].Name), gray(upstream[g.kind].URL)}}
+			for _, m := range ml[g.kind] {
+				rows = append(rows, []string{m.Name, m.URL})
+			}
+			printTable(os.Stdout, "  ", rows)
+		}
+		fmt.Println("\nAdd --test to check which ones work from here (changes nothing).")
+		return nil
+	}
+
+	c := newClient(o.timeout)
+	total := 0
+	for _, g := range groups {
+		if g.ctx == "" && (g.kind == "ubuntu" || g.kind == "debian") {
+			continue
+		}
+		total += 1 + len(ml[g.kind])
+	}
+	prog := startProgress("testing mirrors", total)
+	results := make([][]Result, len(groups))
+	var wg sync.WaitGroup
+	for i, g := range groups {
+		if g.ctx == "" && (g.kind == "ubuntu" || g.kind == "debian") {
+			continue // needs a release codename to probe
+		}
+		wg.Add(1)
+		go func(i int, g *group) {
+			defer wg.Done()
+			list := append([]Mirror{upstream[g.kind]}, ml[g.kind]...)
+			results[i] = probeAll(c, g.kind, list, g.ctx)
+		}(i, g)
+	}
+	wg.Wait()
+	prog.finish()
+	for i, g := range groups {
+		title := strings.Join(g.tools, ", ") + " (" + g.kind + ")"
+		if results[i] == nil {
+			fmt.Printf("\n%s\n  can't test from here: not a %s system\n", bold("== "+title+" =="), g.kind)
+			continue
+		}
+		printResults(title, results[i])
+	}
+	return nil
 }

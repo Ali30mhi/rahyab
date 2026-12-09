@@ -175,13 +175,6 @@ func rewriteSources(content, newURL string) (string, int) {
 	return strings.Join(lines, ""), n
 }
 
-func filePerm(p string) os.FileMode {
-	if fi, err := os.Stat(p); err == nil {
-		return fi.Mode().Perm()
-	}
-	return 0o644
-}
-
 // aptSnapshot saves the full original content of every file that rahyab
 // would touch, as JSON {path: content}.
 func aptSnapshot() (string, bool) {
@@ -265,8 +258,10 @@ func aptPrintCmd(urls []string) string {
 
 func aptAdapter() adapter {
 	return adapter{
-		kind: "apt",
-		keep: 1,
+		kind:   "apt",
+		keep:   1,
+		system: true,
+		detect: func(bool) (string, string, error) { return detectApt() },
 		available: func() error {
 			if runtime.GOOS != "linux" {
 				return errors.New("Linux only")
