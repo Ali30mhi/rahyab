@@ -4,7 +4,13 @@
   <img src="docs/promo.svg" alt="rahyab demo" width="680">
 </p>
 
-[فارسی](README.fa.md)
+<p align="center">
+  <a href="https://github.com/Ali30mhi/rahyab/actions/workflows/ci.yml"><img src="https://github.com/Ali30mhi/rahyab/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/Ali30mhi/rahyab/releases/latest"><img src="https://img.shields.io/github/v/release/Ali30mhi/rahyab" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Ali30mhi/rahyab" alt="License: MIT"></a>
+</p>
+
+[فارسی](README.fa.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 **One command, and pip, uv, npm, pnpm, yarn, go, composer, docker, apt, apk and pacman work again in Iran, even during an internet shutdown.**
 
@@ -23,7 +29,7 @@ Here IranServer is the **fastest** apt mirror, but it's **11 days behind**. A to
 - **Freshness, not just speed.** Compares package versions and apt release dates. Mirrors more than 2 days behind are skipped, and between two close mirrors the fresher one wins.
 - **Fallbacks.** Docker and pacman get up to 3 mirrors and Go gets 2, so one mirror going down doesn't break your build.
 - **No change for the sake of change.** If the official source is the best (e.g. on a VPN), it keeps it.
-- **Safe.** Undo info is saved before anything is touched, files are written atomically, and if Docker won't start with the new config it's rolled back. Security repos and third-party apt repos (Docker's, PPAs) are never touched.
+- **Safe.** Undo info is saved before anything is touched, and undo takes back only what rahyab changed: settings you edited in the meantime stay. Files are written atomically, and if Docker won't start with the new config it's rolled back. Security repos and third-party apt repos (Docker's, PPAs) are never touched.
 - **Clear output.** Colored results, a progress spinner while mirrors are tested, plain text in pipes and CI (`--no-color` or `NO_COLOR=1` turn colors off).
 - **Single binary** for Linux, macOS and Windows. No Python.
 
@@ -35,9 +41,15 @@ Here IranServer is the **fastest** apt mirror, but it's **11 days behind**. A to
 curl -fsSL https://raw.githubusercontent.com/Ali30mhi/rahyab/main/install.sh | sh
 ```
 
-It picks the right build for your system and verifies its checksum.
+It picks the right build for your system and verifies its checksum. To install without sudo:
 
-**Windows:** download `rahyab-windows-amd64.exe` from [Releases](https://github.com/Ali30mhi/rahyab/releases) and run it in PowerShell.
+```
+curl -fsSL https://raw.githubusercontent.com/Ali30mhi/rahyab/main/install.sh | RAHYAB_DIR="$HOME/.local/bin" sh
+```
+
+**With Go:** `go install github.com/Ali30mhi/rahyab@latest`
+
+**Windows:** download `rahyab-windows-amd64.exe` (or `arm64`) from [Releases](https://github.com/Ali30mhi/rahyab/releases) and run it in PowerShell.
 
 **Can't reach GitHub?** Get the file for your system from someone who has it (a Telegram group, a USB stick) together with `checksums.txt`, and check it before running it:
 
@@ -83,6 +95,15 @@ rahyab completion powershell | Out-String | Invoke-Expression # PowerShell (add 
 rahyab fix pip apt --print --no-proxy
 ```
 
+Only the commands go to stdout, so `rahyab fix pip apt --print > mirrors.sh` gives you a clean script.
+
+**JSON:** `doctor`, `status` and `mirrors` take `--json` for scripts and monitoring:
+
+```
+rahyab status --json
+rahyab mirrors npm --test --json | jq '.[].mirrors[] | select(.test.ok) | .url'
+```
+
 **Settings not taking effect?** Variables like `PIP_INDEX_URL`, `UV_DEFAULT_INDEX`, `NPM_CONFIG_REGISTRY`, `YARN_REGISTRY`, `GOPROXY` and `COMPOSER_REPO_PACKAGIST` in your shell override config files. rahyab tells you when one is set.
 
 ## During an internet shutdown
@@ -111,7 +132,7 @@ rahyab fix pip apt --print --no-proxy
 
 ## Contributing
 
-Know a mirror? Add it to `mirrors.json` and open a PR. No Go knowledge needed. Test it first with `rahyab fix --dry-run --mirrors=mirrors.json`. Mirrors inside Iran that work during a shutdown are the most valuable.
+Know a mirror? Add it to `mirrors.json` and open a PR. No Go knowledge needed. Test it first with `rahyab mirrors --test --mirrors=mirrors.json`. Mirrors inside Iran that work during a shutdown are the most valuable. See [CONTRIBUTING.md](CONTRIBUTING.md) for the rest.
 
 Mirror data is based on the community-maintained [Mirava](https://github.com/MiravaOrg/Mirava) project. Thank you!
 

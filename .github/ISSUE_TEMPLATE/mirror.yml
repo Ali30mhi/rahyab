@@ -1,0 +1,24 @@
+name: Mirror
+description: A new mirror, or one that no longer works
+labels: [mirror]
+body:
+  - type: input
+    id: url
+    attributes:
+      label: Mirror URL
+      placeholder: https://mirror.example.ir/pypi/simple/
+    validations:
+      required: true
+  - type: input
+    id: tools
+    attributes:
+      label: Which tools is it for?
+      placeholder: pip, uv
+    validations:
+      required: true
+  - type: textarea
+    id: test
+    attributes:
+      label: Test output
+      description: "`rahyab mirrors --test --no-proxy --mirrors=mirrors.json`, best from inside Iran without a VPN"
+      render: text

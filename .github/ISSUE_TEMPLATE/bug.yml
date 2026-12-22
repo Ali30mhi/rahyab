@@ -1,0 +1,25 @@
+name: Bug report
+description: Something doesn't work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: The command you ran, what you expected and what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `rahyab doctor` and `rahyab status`
+      description: Remove tokens or private registry addresses first.
+      render: text
+  - type: input
+    id: system
+    attributes:
+      label: System and version
+      description: Your OS and the output of `rahyab version`
+      placeholder: Ubuntu 24.04, rahyab v0.4.0
+    validations:
+      required: true

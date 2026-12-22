@@ -4,7 +4,13 @@
   <img src="docs/promo.svg" alt="rahyab demo" width="680">
 </p>
 
-[English](README.md)
+<p align="center">
+  <a href="https://github.com/Ali30mhi/rahyab/actions/workflows/ci.yml"><img src="https://github.com/Ali30mhi/rahyab/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/Ali30mhi/rahyab/releases/latest"><img src="https://img.shields.io/github/v/release/Ali30mhi/rahyab" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Ali30mhi/rahyab" alt="License: MIT"></a>
+</p>
+
+[English](README.md) · [تغییرات](CHANGELOG.md) · [مشارکت](CONTRIBUTING.md)
 
 **با یک دستور، pip و uv و npm و pnpm و yarn و go و composer و docker و apt و apk و pacman دوباره در ایران کار می‌کنند، حتی در زمان قطعی اینترنت.**
 
@@ -23,7 +29,7 @@
 - **به‌روز بودن، نه فقط سرعت.** نسخه‌ی پکیج‌ها و تاریخ به‌روزرسانی apt را مقایسه می‌کند. میرورهایی که بیش از ۲ روز عقب‌اند کنار گذاشته می‌شوند، و بین دو میرور با سرعت نزدیک، آن که تازه‌تر است برنده می‌شود.
 - **میرور پشتیبان.** داکر و pacman تا ۳ میرور و Go دو میرور می‌گیرد، تا قطع شدن یک میرور کارتان را متوقف نکند.
 - **تغییر بی‌دلیل نمی‌دهد.** اگر منبع اصلی بهترین باشد (مثلاً با VPN)، همان را نگه می‌دارد.
-- **امن.** اطلاعات undo قبل از هر تغییری ذخیره می‌شود، فایل‌ها طوری نوشته می‌شوند که هیچ‌وقت نیمه‌کاره نمانند، و اگر داکر با تنظیم جدید بالا نیاید خودکار به حالت قبل برمی‌گردد. مخزن‌های امنیتی و مخزن‌های جانبی apt (مثل داکر و PPAها) هرگز دست نمی‌خورند.
+- **امن.** اطلاعات undo قبل از هر تغییری ذخیره می‌شود، و undo فقط همان چیزی را برمی‌گرداند که راه‌یاب عوض کرده؛ تنظیماتی که خودتان در این فاصله تغییر داده‌اید سر جایشان می‌مانند. فایل‌ها طوری نوشته می‌شوند که هیچ‌وقت نیمه‌کاره نمانند، و اگر داکر با تنظیم جدید بالا نیاید خودکار به حالت قبل برمی‌گردد. مخزن‌های امنیتی و مخزن‌های جانبی apt (مثل داکر و PPAها) هرگز دست نمی‌خورند.
 - **خروجی خوانا.** نتیجه‌ها رنگی‌اند و هنگام تست میرورها نشانگر پیشرفت نمایش داده می‌شود؛ در pipe و CI خروجی ساده است (`--no-color` یا `NO_COLOR=1` رنگ را خاموش می‌کند).
 - **یک فایل اجرایی** برای لینوکس، مک و ویندوز. بدون نیاز به پایتون.
 
@@ -35,9 +41,15 @@
 curl -fsSL https://raw.githubusercontent.com/Ali30mhi/rahyab/main/install.sh | sh
 ```
 
-نسخه‌ی مناسب سیستم شما را خودش انتخاب می‌کند و checksum آن را بررسی می‌کند.
+نسخه‌ی مناسب سیستم شما را خودش انتخاب می‌کند و checksum آن را بررسی می‌کند. برای نصب بدون sudo:
 
-**ویندوز:** فایل `rahyab-windows-amd64.exe` را از [Releases](https://github.com/Ali30mhi/rahyab/releases) دانلود و در PowerShell اجرا کنید.
+```
+curl -fsSL https://raw.githubusercontent.com/Ali30mhi/rahyab/main/install.sh | RAHYAB_DIR="$HOME/.local/bin" sh
+```
+
+**با Go:** `go install github.com/Ali30mhi/rahyab@latest`
+
+**ویندوز:** فایل `rahyab-windows-amd64.exe` (یا `arm64`) را از [Releases](https://github.com/Ali30mhi/rahyab/releases) دانلود و در PowerShell اجرا کنید.
 
 **به GitHub دسترسی ندارید؟** فایل مخصوص سیستمتان را همراه با `checksums.txt` از کسی بگیرید که آن را دارد (مثلاً از یک گروه تلگرامی یا با فلش)، و قبل از اجرا بررسی‌اش کنید:
 
@@ -83,6 +95,15 @@ rahyab completion powershell | Out-String | Invoke-Expression # PowerShell (به
 rahyab fix pip apt --print --no-proxy
 ```
 
+فقط خود دستورها در stdout نوشته می‌شوند، پس `rahyab fix pip apt --print > mirrors.sh` یک اسکریپت تمیز می‌سازد.
+
+**خروجی JSON:** دستورهای `doctor` و `status` و `mirrors` گزینه‌ی `--json` دارند:
+
+```
+rahyab status --json
+rahyab mirrors npm --test --json | jq '.[].mirrors[] | select(.test.ok) | .url'
+```
+
 **تنظیمات اثر نمی‌کند؟** متغیرهایی مثل `PIP_INDEX_URL` و `UV_DEFAULT_INDEX` و `NPM_CONFIG_REGISTRY` و `YARN_REGISTRY` و `GOPROXY` و `COMPOSER_REPO_PACKAGIST` در shell شما بر فایل‌های تنظیمات اولویت دارند. راه‌یاب اگر یکی از آن‌ها تنظیم شده باشد به شما خبر می‌دهد.
 
 ## در زمان قطعی اینترنت
@@ -111,7 +132,7 @@ rahyab fix pip apt --print --no-proxy
 
 ## مشارکت
 
-میرور خوبی می‌شناسید؟ آن را به `mirrors.json` اضافه کنید و PR بفرستید. نیازی به بلد بودن Go نیست. اول با `rahyab fix --dry-run --mirrors=mirrors.json` تستش کنید. ارزشمندترین میرورها آن‌هایی‌اند که داخل ایران‌اند و در قطعی هم کار می‌کنند.
+میرور خوبی می‌شناسید؟ آن را به `mirrors.json` اضافه کنید و PR بفرستید. نیازی به بلد بودن Go نیست. اول با `rahyab mirrors --test --mirrors=mirrors.json` تستش کنید. ارزشمندترین میرورها آن‌هایی‌اند که داخل ایران‌اند و در قطعی هم کار می‌کنند.
 
 داده‌های میرورها بر پایه‌ی پروژه‌ی جامعه‌محور [Mirava](https://github.com/MiravaOrg/Mirava) است. ممنون از آن‌ها!
 
