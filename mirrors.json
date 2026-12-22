@@ -1,13 +1,11 @@
 {
   "pypi": [
     {"name": "Runflare", "url": "https://mirror-pypi.runflare.com/simple/"},
-    {"name": "Liara", "url": "https://package-mirror.liara.ir/repository/pypi/simple/"},
-    {"name": "Chabokan", "url": "https://mirror2.chabokan.net/registry/pypi/simple/"}
+    {"name": "Liara", "url": "https://package-mirror.liara.ir/repository/pypi/simple/"}
   ],
   "npm": [
     {"name": "Runflare", "url": "https://mirror-npm.runflare.com/"},
-    {"name": "Liara", "url": "https://package-mirror.liara.ir/repository/npm/"},
-    {"name": "Chabokan", "url": "https://mirror2.chabokan.net/registry/npm/"}
+    {"name": "Liara", "url": "https://package-mirror.liara.ir/repository/npm/"}
   ],
   "go": [
     {"name": "Liara", "url": "https://package-mirror.liara.ir/repository/go/"},

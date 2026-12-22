@@ -20,7 +20,7 @@
 
 - `--json` for `doctor`, `status` and `mirrors`.
 - `--print` writes only the commands to stdout, so the output can be saved as a script.
-- Mirrors: Runflare for composer, Alpine and Arch; Chabokan for PyPI and npm.
+- Mirrors: Runflare for composer, Alpine and Arch.
 - `rahyab doctor` checks Packagist.
 - Builds for Linux on 32-bit ARM (Raspberry Pi) and Windows on ARM.
 - Tab completion for `rahyab status TOOL` and for flags with a value in bash.
