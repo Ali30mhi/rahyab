@@ -233,13 +233,13 @@ func shutdownNotes(p plan, best Result, online bool) {
 	}
 	if p.kind == "go" && best.NoSumDB {
 		if v, _ := run("go", "env", "GOSUMDB"); v != "off" {
-			fmt.Println("    note: this mirror can't serve Go's checksum database and sum.golang.org is unreachable,")
-			fmt.Println("    so `go get` will fail until you turn checksum checks off:  go env -w GOSUMDB=off")
-			fmt.Println("    (less safe; turn them back on later with:  go env -u GOSUMDB)")
+			fmt.Fprintln(textOut, "    note: this mirror can't serve Go's checksum database and sum.golang.org is unreachable,")
+			fmt.Fprintln(textOut, "    so `go get` will fail until you turn checksum checks off:  go env -w GOSUMDB=off")
+			fmt.Fprintln(textOut, "    (less safe; turn them back on later with:  go env -u GOSUMDB)")
 		}
 	}
 	if strings.Contains(best.URL, "/repository/") {
-		fmt.Println("    note: this mirror looks like a cache, so during a shutdown it may only have")
-		fmt.Println("    packages that someone downloaded before.")
+		fmt.Fprintln(textOut, "    note: this mirror looks like a cache, so during a shutdown it may only have")
+		fmt.Fprintln(textOut, "    packages that someone downloaded before.")
 	}
 }

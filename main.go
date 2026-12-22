@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"runtime/debug"
 	"strconv"
@@ -15,6 +16,10 @@ var version = "dev"
 // One shared reader, so piped input (e.g. `yes | rahyab fix`) isn't lost between questions.
 var stdin = bufio.NewReader(os.Stdin)
 
+// textOut is where text for people goes. With --print and --json stdout carries
+// only the commands or the JSON, and everything else moves to stderr.
+var textOut io.Writer = os.Stdout
+
 type options struct {
 	yes     bool
 	dryRun  bool
@@ -23,6 +28,7 @@ type options struct {
 	offline bool
 	help    bool
 	test    bool
+	json    bool
 	timeout time.Duration
 	mirrors string
 	tools   []string
@@ -47,12 +53,14 @@ Tools:
 Flags:
   -y, --yes          don't ask for confirmation
   --dry-run          show what would change, change nothing
-  --print            print the commands instead of running them (scripts, Dockerfiles)
+  --print            print the commands instead of running them (scripts, Dockerfiles);
+                     only the commands go to stdout
   --force            undo: restore even if you changed the setting yourself since
   --no-proxy         ignore the proxy/VPN and test the direct connection
   --offline          don't fetch the latest mirror list, use the built-in or cached one
   --timeout=10s      timeout per request (--timeout 10s and --timeout 10 work too)
   --mirrors=FILE     use a custom mirrors.json
+  --json             doctor, status, mirrors: machine-readable output
   --no-color         plain output (also: NO_COLOR=1)
 
 Examples:
@@ -121,6 +129,8 @@ func parseArgs(args []string) (options, error) {
 			o.force = true
 		case a == "--offline":
 			o.offline = true
+		case a == "--json":
+			o.json = true
 		case a == "--test":
 			o.test = true
 		case strings.HasPrefix(a, "--timeout="):
@@ -137,7 +147,9 @@ func parseArgs(args []string) (options, error) {
 		case strings.HasPrefix(a, "-"):
 			return o, fmt.Errorf("unknown flag %s (see rahyab --help)", a)
 		default:
-			o.tools = append(o.tools, strings.ToLower(a))
+			if t := strings.ToLower(a); !contains(o.tools, t) {
+				o.tools = append(o.tools, t)
+			}
 		}
 	}
 	return o, nil
@@ -187,6 +199,16 @@ func main() {
 		fmt.Print(usage)
 		return
 	}
+	if o.json {
+		switch cmd {
+		case "doctor", "status", "mirrors", "list":
+		default:
+			fail(fmt.Errorf("--json works with doctor, status and mirrors, not %s", cmd), 2)
+		}
+	}
+	if o.json || o.print {
+		textOut = os.Stderr
+	}
 	switch cmd {
 	case "doctor":
 		err = runDoctor(o)
@@ -220,11 +242,11 @@ func confirm(o options, question string) bool {
 	if o.yes {
 		return true
 	}
-	fmt.Printf("%s [y/N] ", question)
+	fmt.Fprintf(textOut, "%s [y/N] ", question)
 	line, err := stdin.ReadString('\n')
 	if err != nil && line == "" {
 		// No terminal and nothing piped in: end the prompt line, answer no.
-		fmt.Println()
+		fmt.Fprintln(textOut)
 	}
 	line = strings.ToLower(strings.TrimSpace(line))
 	return line == "y" || line == "yes"

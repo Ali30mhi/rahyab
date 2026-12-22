@@ -18,13 +18,13 @@ func newClient(timeout time.Duration) *http.Client {
 		tr.Proxy = nil
 	} else if usingProxy() {
 		proxyNote.Do(func() {
-			fmt.Println("note: a proxy/VPN is set, so results show the VPN route, not the Iranian network.")
-			fmt.Println("      Add --no-proxy to test the direct connection.")
+			fmt.Fprintln(textOut, "note: a proxy/VPN is set, so results show the VPN route, not the Iranian network.")
+			fmt.Fprintln(textOut, "      Add --no-proxy to test the direct connection.")
 		})
 	} else if allProxyOnly() {
 		proxyNote.Do(func() {
-			fmt.Println("note: ALL_PROXY is set, but rahyab only reads HTTP_PROXY/HTTPS_PROXY, so it is testing")
-			fmt.Println("      the direct connection. Set HTTPS_PROXY to test through the proxy.")
+			fmt.Fprintln(textOut, "note: ALL_PROXY is set, but rahyab only reads HTTP_PROXY/HTTPS_PROXY, so it is testing")
+			fmt.Fprintln(textOut, "      the direct connection. Set HTTPS_PROXY to test through the proxy.")
 		})
 	}
 	return &http.Client{Timeout: timeout, Transport: tr}

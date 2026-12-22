@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -379,7 +378,7 @@ func markStale(res []Result) {
 }
 
 func printResults(title string, res []Result) {
-	fmt.Printf("\n%s\n", bold("== "+title+" =="))
+	fmt.Fprintf(textOut, "\n%s\n", bold("== "+title+" =="))
 	var rows [][]string
 	for _, r := range res {
 		mark := badMark()
@@ -404,7 +403,7 @@ func printResults(title string, res []Result) {
 		}
 		rows = append(rows, []string{mark, r.Name, lat, r.Status, gray(extra)})
 	}
-	printTable(os.Stdout, "  ", rows)
+	printTable(textOut, "  ", rows)
 }
 
 func releaseDate(body []byte) (time.Time, bool) {
@@ -461,6 +460,11 @@ func leadingDigits(s string) string {
 }
 
 func shortErr(err error) string {
+	// "Get "https://...": reason" -> "reason": the table already names the mirror.
+	var ue *url.Error
+	if errors.As(err, &ue) && !ue.Timeout() {
+		err = ue.Err
+	}
 	s := err.Error()
 	switch {
 	// DNS first: a lookup that times out is a DNS problem, not a slow server,
@@ -476,8 +480,8 @@ func shortErr(err error) string {
 	case strings.Contains(s, "certificate"):
 		return "TLS error"
 	}
-	if len(s) > 40 {
-		s = s[:40] + "…"
+	if r := []rune(s); len(r) > 40 {
+		s = string(r[:40]) + "…"
 	}
 	return s
 }

@@ -8,7 +8,7 @@ import (
 var commands = []string{"doctor", "fix", "status", "undo", "mirrors", "completion", "version", "help"}
 
 var flagNames = []string{"--yes", "--dry-run", "--print", "--force", "--no-proxy", "--offline",
-	"--timeout=", "--mirrors=", "--no-color", "--test", "--help"}
+	"--timeout=", "--mirrors=", "--no-color", "--test", "--json", "--help"}
 
 const bashCompletion = `# rahyab bash completion. Load it with:
 #   source <(rahyab completion bash)
@@ -16,14 +16,23 @@ const bashCompletion = `# rahyab bash completion. Load it with:
 _rahyab() {
     local cur=${COMP_WORDS[COMP_CWORD]}
     local cmd=""
-    local w
+    local w skip=""
     for w in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
-        case "$w" in -*) ;; *) cmd=$w; break ;; esac
+        case "$w" in
+            --timeout|--mirrors) skip=1 ;;
+            =) ;;
+            -*) skip="" ;;
+            *) [[ -n $skip ]] && { skip=""; continue; }; cmd=$w; break ;;
+        esac
     done
-    if [[ $cur == --mirrors=* ]]; then
-        COMPREPLY=($(compgen -f -- "${cur#--mirrors=}"))
-        return
-    fi
+    local prev=${COMP_WORDS[COMP_CWORD-1]}
+    # bash splits words at "=", so "--mirrors=x" arrives as "--mirrors" "=" "x".
+    [[ $cur == "=" ]] && cur=""
+    [[ $prev == "=" ]] && prev=${COMP_WORDS[COMP_CWORD-2]}
+    case "$prev" in
+        --mirrors) COMPREPLY=($(compgen -f -- "$cur")); return ;;
+        --timeout) return ;;
+    esac
     if [[ $cur == -* ]]; then
         COMPREPLY=($(compgen -W "{{FLAGS}}" -- "$cur"))
         [[ $COMPREPLY == *= ]] && compopt -o nospace 2>/dev/null
@@ -31,7 +40,7 @@ _rahyab() {
     fi
     case "$cmd" in
         "") COMPREPLY=($(compgen -W "{{COMMANDS}}" -- "$cur")) ;;
-        fix|undo|mirrors) COMPREPLY=($(compgen -W "{{TOOLS}}" -- "$cur")) ;;
+        fix|status|undo|mirrors) COMPREPLY=($(compgen -W "{{TOOLS}}" -- "$cur")) ;;
         completion) COMPREPLY=($(compgen -W "bash zsh fish powershell" -- "$cur")) ;;
     esac
 }
@@ -59,7 +68,7 @@ _rahyab() {
     fi
     case $cmd in
         "") compadd -- $cmds ;;
-        fix|undo|mirrors) compadd -- $tools ;;
+        fix|status|undo|mirrors) compadd -- $tools ;;
         completion) compadd -- bash zsh fish powershell ;;
     esac
 }
@@ -71,7 +80,7 @@ const fishCompletion = `# rahyab fish completion. Load it with:
 # or save it:  rahyab completion fish > ~/.config/fish/completions/rahyab.fish
 complete -c rahyab -f
 complete -c rahyab -n "not __fish_seen_subcommand_from {{COMMANDS}}" -a "{{COMMANDS}}"
-complete -c rahyab -n "__fish_seen_subcommand_from fix undo mirrors" -a "{{TOOLS}}"
+complete -c rahyab -n "__fish_seen_subcommand_from fix status undo mirrors" -a "{{TOOLS}}"
 complete -c rahyab -n "__fish_seen_subcommand_from completion" -a "bash zsh fish powershell"
 complete -c rahyab -s y -l yes -d "don't ask for confirmation"
 complete -c rahyab -l dry-run -d "show what would change"
@@ -82,6 +91,7 @@ complete -c rahyab -l offline -d "use the built-in or cached mirror list"
 complete -c rahyab -l timeout -x -d "timeout per request"
 complete -c rahyab -l mirrors -r -F -d "custom mirrors.json"
 complete -c rahyab -l no-color -d "plain output"
+complete -c rahyab -l json -d "doctor, status, mirrors: machine-readable output"
 complete -c rahyab -l test -d "mirrors: probe them"
 `
 
@@ -94,7 +104,7 @@ Register-ArgumentCompleter -Native -CommandName rahyab, rahyab.exe -ScriptBlock 
     $cmd = $words | Where-Object { $_ -notlike '-*' -and $_ -ne $wordToComplete } | Select-Object -First 1
     if ($wordToComplete -like '-*') { $list = @({{FLAGS_PS}}) }
     elseif (-not $cmd) { $list = @({{COMMANDS_PS}}) }
-    elseif ($cmd -in 'fix', 'undo', 'mirrors') { $list = @({{TOOLS_PS}}) }
+    elseif ($cmd -in 'fix', 'status', 'undo', 'mirrors') { $list = @({{TOOLS_PS}}) }
     elseif ($cmd -eq 'completion') { $list = @('bash', 'zsh', 'fish', 'powershell') }
     else { $list = @() }
     $list | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {

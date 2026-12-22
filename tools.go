@@ -22,14 +22,18 @@ func fileSnapshot(path string) func() (string, bool) {
 	}
 }
 
-func fileRestore(path string, system bool) func(string, bool) error {
+// fileRestore undoes rahyab's change in one config file. restored gets the
+// file as it is now and as it was before the fix, and takes back only what
+// rahyab changed, so edits the user made in between survive.
+func fileRestore(path string, system bool, restored func(cur, prev string) string) func(string, bool) error {
 	return func(prev string, had bool) error {
 		if system {
 			if err := needRoot(); err != nil {
 				return err
 			}
 		}
-		return restoreFile(path, prev, had)
+		content := restored(readFile(path), prev)
+		return restoreFile(path, content, had || strings.TrimSpace(content) != "")
 	}
 }
 
@@ -48,8 +52,6 @@ func homeDir() string {
 
 // ---- uv ----
 
-const uvDefaultIndex = "https://pypi.org/simple"
-
 // uvConfigPath is uv's user config: ~/.config/uv/uv.toml, or
 // %APPDATA%\uv\uv.toml on Windows.
 func uvConfigPath() string {
@@ -63,12 +65,15 @@ func uvConfigPath() string {
 	return filepath.Join(dir, "uv", "uv.toml")
 }
 
-var uvIndexRe = regexp.MustCompile(`(?m)^\s*index-url\s*=\s*["']([^"']*)["']\s*$`)
+var (
+	uvIndexRe = regexp.MustCompile(`(?m)^[ \t]*index-url[ \t]*=[ \t]*["']([^"']*)["'][ \t]*(?:#.*)?\r?$`)
+	tomlTable = regexp.MustCompile(`(?m)^\s*\[`)
+)
 
 // uvTopLevel returns the part of a TOML file before the first [table]:
 // only keys there are top-level settings.
 func uvTopLevel(s string) (top, rest string) {
-	if loc := regexp.MustCompile(`(?m)^\s*\[`).FindStringIndex(s); loc != nil {
+	if loc := tomlTable.FindStringIndex(s); loc != nil {
 		return s[:loc[0]], s[loc[0]:]
 	}
 	return s, ""
@@ -95,6 +100,26 @@ func uvWithIndex(content, u string) string {
 	return top + rest
 }
 
+// uvWithoutIndex drops the top-level index-url line.
+func uvWithoutIndex(content string) string {
+	top, rest := uvTopLevel(content)
+	if loc := uvIndexRe.FindStringIndex(top); loc != nil {
+		top = top[:loc[0]] + strings.TrimPrefix(top[loc[1]:], "\n")
+	}
+	return top + rest
+}
+
+func uvRestored(cur, prev string) string {
+	if uvWithoutIndex(cur) == uvWithoutIndex(prev) {
+		return prev
+	}
+	top, _ := uvTopLevel(prev)
+	if m := uvIndexRe.FindStringSubmatch(top); m != nil {
+		return uvWithIndex(cur, m[1])
+	}
+	return uvWithoutIndex(cur)
+}
+
 func uvAdapter() adapter {
 	return adapter{
 		kind:      "pypi",
@@ -107,7 +132,7 @@ func uvAdapter() adapter {
 			p := uvConfigPath()
 			return writeFileAtomic(p, []byte(uvWithIndex(readFile(p), urls[0])), filePerm(p))
 		},
-		restore: fileRestore(uvConfigPath(), false),
+		restore: fileRestore(uvConfigPath(), false, uvRestored),
 		printCmd: func(urls []string) string {
 			return "export UV_DEFAULT_INDEX=" + urls[0] + "   # or add  index-url = \"" + urls[0] + "\"  to uv.toml"
 		},
@@ -177,15 +202,18 @@ func yarnAdapter() adapter {
 
 func composerAdapter() adapter {
 	get := func() string {
-		v, err := run("composer", "config", "-g", "repos.packagist")
-		if err != nil {
-			return ""
-		}
-		var r struct {
-			URL string `json:"url"`
-		}
-		if json.Unmarshal([]byte(v), &r) == nil {
-			return r.URL
+		// Composer 2 stores "packagist" but only answers to "packagist.org".
+		for _, key := range []string{"repos.packagist.org", "repos.packagist"} {
+			v, err := run("composer", "config", "-g", key)
+			if err != nil {
+				continue
+			}
+			var r struct {
+				URL string `json:"url"`
+			}
+			if json.Unmarshal([]byte(v), &r) == nil && r.URL != "" {
+				return r.URL
+			}
 		}
 		return ""
 	}
@@ -239,8 +267,10 @@ func apkBase(line string) string {
 	return line[:i+len("/alpine")]
 }
 
-func apkCurrent() string {
-	for _, l := range strings.Split(readFile(apkRepos), "\n") {
+func apkCurrent() string { return apkFirstBase(readFile(apkRepos)) }
+
+func apkFirstBase(content string) string {
+	for _, l := range strings.Split(content, "\n") {
 		if b := apkBase(l); b != "" {
 			return b
 		}
@@ -263,6 +293,21 @@ func apkRewrite(content, newBase string) (string, int) {
 		n++
 	}
 	return strings.Join(lines, ""), n
+}
+
+// apkRestored compares both versions with the mirror masked out: if only the
+// mirror differs, undo is exact. Otherwise (say, a release upgrade changed
+// v3.20 to v3.21) it keeps the current lines and puts the old mirror back.
+func apkRestored(cur, prev string) string {
+	const mask = "http://masked.invalid/alpine"
+	a, _ := apkRewrite(cur, mask)
+	b, _ := apkRewrite(prev, mask)
+	old := apkFirstBase(prev)
+	if a == b || old == "" {
+		return prev
+	}
+	out, _ := apkRewrite(cur, old)
+	return out
 }
 
 // detectAlpine returns the release branch to probe, e.g. "v3.20".
@@ -306,7 +351,7 @@ func apkAdapter() adapter {
 		detect: detectAlpine,
 		available: func() error {
 			if runtime.GOOS != "linux" {
-				return errors.New("Linux only")
+				return errors.New("only available on Linux")
 			}
 			return need("apk")()
 		},
@@ -324,10 +369,10 @@ func apkAdapter() adapter {
 			if err := writeFileAtomic(apkRepos, []byte(out), filePerm(apkRepos)); err != nil {
 				return err
 			}
-			fmt.Println("  now run: apk update")
+			fmt.Fprintln(textOut, "  now run: apk update")
 			return nil
 		},
-		restore: fileRestore(apkRepos, true),
+		restore: fileRestore(apkRepos, true, apkRestored),
 		printCmd: func(urls []string) string {
 			return `sed -i -E 's#https?://[^ ]*/alpine/#` + strings.TrimRight(urls[0], "/") + `/#' ` + apkRepos
 		},
@@ -360,8 +405,8 @@ func pacmanCurrent() string {
 	return ""
 }
 
-// pacmanWithServers drops an earlier rahyab block and puts a new one on top.
-func pacmanWithServers(content string, urls []string) string {
+// pacmanWithoutBlock drops the block rahyab added, if there is one.
+func pacmanWithoutBlock(content string) string {
 	var kept []string
 	skip := false
 	for _, l := range strings.SplitAfter(content, "\n") {
@@ -381,13 +426,18 @@ func pacmanWithServers(content string, urls []string) string {
 		}
 		kept = append(kept, l)
 	}
+	return strings.Join(kept, "")
+}
+
+// pacmanWithServers puts a rahyab block on top, replacing an earlier one.
+func pacmanWithServers(content string, urls []string) string {
 	var b strings.Builder
 	b.WriteString(pacmanMarker + "\n")
 	for _, u := range urls {
 		b.WriteString(pacmanServer(u) + "\n")
 	}
 	b.WriteString("\n")
-	return b.String() + strings.Join(kept, "")
+	return b.String() + pacmanWithoutBlock(content)
 }
 
 func pacmanAdapter() adapter {
@@ -397,7 +447,7 @@ func pacmanAdapter() adapter {
 		system: true,
 		available: func() error {
 			if runtime.GOOS != "linux" {
-				return errors.New("Linux only")
+				return errors.New("only available on Linux")
 			}
 			return need("pacman")()
 		},
@@ -415,10 +465,10 @@ func pacmanAdapter() adapter {
 			if err := writeFileAtomic(pacmanMirrorlist, []byte(out), filePerm(pacmanMirrorlist)); err != nil {
 				return err
 			}
-			fmt.Println("  now run: sudo pacman -Syy")
+			fmt.Fprintln(textOut, "  now run: sudo pacman -Syy")
 			return nil
 		},
-		restore: fileRestore(pacmanMirrorlist, true),
+		restore: fileRestore(pacmanMirrorlist, true, func(cur, _ string) string { return pacmanWithoutBlock(cur) }),
 		printCmd: func(urls []string) string {
 			var lines []string
 			for _, u := range urls {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 )
 
@@ -25,10 +26,14 @@ func init() {
 func noteAptMirrors(ml MirrorList) {
 	for _, kind := range []string{"ubuntu", "debian"} {
 		for _, m := range ml[kind] {
-			if u, err := url.Parse(m.URL); err == nil {
-				aptMirrorHosts[strings.ToLower(u.Hostname())] = true
-			}
+			noteAptHost(m.URL)
 		}
+	}
+}
+
+func noteAptHost(raw string) {
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		aptMirrorHosts[strings.ToLower(u.Hostname())] = true
 	}
 }
 
@@ -73,11 +78,19 @@ func aptCurrent() string {
 		if err != nil {
 			continue
 		}
-		for _, line := range strings.Split(string(b), "\n") {
-			for _, u := range aptURIs(strings.TrimSpace(line)) {
-				if isMainArchive(u) {
-					return u
-				}
+		if u := mainURI(string(b)); u != "" {
+			return u
+		}
+	}
+	return ""
+}
+
+// mainURI returns the first main-archive address in one sources file.
+func mainURI(content string) string {
+	for _, line := range strings.Split(content, "\n") {
+		for _, u := range aptURIs(strings.TrimSpace(line)) {
+			if isMainArchive(u) {
+				return u
 			}
 		}
 	}
@@ -221,7 +234,7 @@ func aptSet(urls []string) error {
 	if len(written) == 0 {
 		return errors.New("couldn't find the main Ubuntu/Debian archive in /etc/apt; nothing changed")
 	}
-	fmt.Println("  now run: sudo apt-get update")
+	fmt.Fprintln(textOut, "  now run: sudo apt-get update")
 	return nil
 }
 
@@ -236,13 +249,65 @@ func aptRestore(prev string, had bool) error {
 	if err := json.Unmarshal([]byte(prev), &orig); err != nil {
 		return fmt.Errorf("bad undo info: %v", err)
 	}
-	for p, content := range orig {
+	now := map[string]string{}
+	for _, p := range aptFiles() {
+		if b, err := os.ReadFile(p); err == nil {
+			now[p] = string(b)
+		}
+	}
+	out := aptRestored(now, orig, aptCurrent())
+	if len(out) == 0 {
+		return errors.New("couldn't find rahyab's mirror in /etc/apt; nothing restored")
+	}
+	for p, content := range out {
 		if err := writeFileAtomic(p, []byte(content), filePerm(p)); err != nil {
 			return err
 		}
 	}
-	fmt.Println("  now run: sudo apt-get update")
+	fmt.Fprintln(textOut, "  now run: sudo apt-get update")
 	return nil
+}
+
+// aptRestored returns the files undo has to write. A file where only the
+// mirror changed goes back to the original byte for byte. A file that was
+// edited since, or is new, only gets its mirror switched back: after a
+// release upgrade the saved copy would bring the old release's sources back.
+func aptRestored(now, orig map[string]string, cur string) map[string]string {
+	const mask = "http://masked.invalid/ubuntu"
+	out := map[string]string{}
+	old := aptMainURI(orig)
+	for p, content := range now {
+		if prev, ok := orig[p]; ok {
+			a, _ := rewriteSources(content, mask)
+			b, _ := rewriteSources(prev, mask)
+			if a == b {
+				out[p] = prev
+				continue
+			}
+		}
+		if old == "" || cur == "" || !strings.Contains(content, cur) {
+			continue
+		}
+		if s, n := rewriteSources(content, old); n > 0 {
+			out[p] = s
+		}
+	}
+	return out
+}
+
+// aptMainURI returns the main archive used in a set of sources files.
+func aptMainURI(files map[string]string) string {
+	var paths []string
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		if u := mainURI(files[p]); u != "" {
+			return u
+		}
+	}
+	return ""
 }
 
 // aptPrintCmd is for Dockerfiles: official images use the default hosts.
@@ -264,7 +329,7 @@ func aptAdapter() adapter {
 		detect: func(bool) (string, string, error) { return detectApt() },
 		available: func() error {
 			if runtime.GOOS != "linux" {
-				return errors.New("Linux only")
+				return errors.New("only available on Linux")
 			}
 			return need("apt-get")()
 		},

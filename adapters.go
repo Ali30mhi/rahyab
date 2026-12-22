@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -138,10 +140,25 @@ func pipBin() string {
 	return ""
 }
 
+// pipListed finds the index in the output of `pip config list`:
+// global.index-url='https://...'
+func pipListed(list string) string {
+	for _, l := range strings.Split(list, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok && k == "global.index-url" {
+			return strings.Trim(v, `'"`)
+		}
+	}
+	return ""
+}
+
 func pipAdapter() adapter {
 	get := func() string {
-		v, _ := run(pipBin(), "config", "get", "global.index-url")
-		return v
+		if v, err := run(pipBin(), "config", "get", "global.index-url"); err == nil {
+			return v
+		}
+		// "get" doesn't see a file named by PIP_CONFIG_FILE, "list" does.
+		v, _ := run(pipBin(), "config", "list")
+		return pipListed(v)
 	}
 	setOne := func(u string) error {
 		_, err := run(pipBin(), "config", "--user", "set", "global.index-url", u)
@@ -296,12 +313,16 @@ func dockerAdapter() adapter {
 			if err := needRoot(); err != nil {
 				return err
 			}
-			if err := restoreFile(dockerDaemon, prev, had); err != nil {
+			content, keep := dockerRestored(readFile(dockerDaemon), prev, had)
+			if err := restoreFile(dockerDaemon, content, keep); err != nil {
 				return err
 			}
 			return restartDocker()
 		},
-		printCmd: dockerHint,
+		printCmd: func(urls []string) string {
+			// Not a command, so comment it out: --print output gets piped to files.
+			return "# " + strings.ReplaceAll(dockerHint(urls), "\n", "\n# ")
+		},
 	}
 }
 
@@ -315,7 +336,7 @@ func dockerHint(urls []string) string {
 
 func dockerSet(urls []string) error {
 	if runtime.GOOS != "linux" {
-		fmt.Println("  " + dockerHint(urls))
+		fmt.Fprintln(textOut, "  "+dockerHint(urls))
 		return errManual
 	}
 	if err := needRoot(); err != nil {
@@ -327,39 +348,115 @@ func dockerSet(urls []string) error {
 	}
 	hadPrev := readErr == nil
 
-	cfg := map[string]interface{}{}
-	if hadPrev && len(bytes.TrimSpace(prev)) > 0 {
-		if err := json.Unmarshal(prev, &cfg); err != nil {
-			return fmt.Errorf("%s is not valid JSON, not touching it: %v", dockerDaemon, err)
-		}
+	cfg, err := parseDaemon(string(prev))
+	if err != nil {
+		return fmt.Errorf("%s is not valid JSON, not touching it: %v", dockerDaemon, err)
 	}
 	if len(urls) == 0 {
-		delete(cfg, "registry-mirrors")
+		delete(cfg, registryMirrors)
 	} else {
-		cfg["registry-mirrors"] = urls
+		cfg[registryMirrors], _ = json.Marshal(urls)
 	}
-	out, _ := json.MarshalIndent(cfg, "", "  ")
-	if err := writeFileAtomic(dockerDaemon, append(out, '\n'), 0o644); err != nil {
+	if err := writeFileAtomic(dockerDaemon, []byte(formatDaemon(cfg)), filePerm(dockerDaemon)); err != nil {
 		return err
 	}
 	if err := restartDocker(); err != nil {
 		// Put the old file back so Docker comes up again.
 		_ = restoreFile(dockerDaemon, string(prev), hadPrev)
 		_ = restartDocker()
-		return fmt.Errorf("Docker didn't start with the new config, rolled back: %v", err)
+		return fmt.Errorf("docker didn't start with the new config, rolled back: %v", err)
 	}
 	return nil
 }
 
+const registryMirrors = "registry-mirrors"
+
+// parseDaemon reads daemon.json without interpreting the values, so
+// settings rahyab doesn't know about are written back as they were.
+func parseDaemon(s string) (map[string]json.RawMessage, error) {
+	cfg := map[string]json.RawMessage{}
+	if strings.TrimSpace(s) == "" {
+		return cfg, nil
+	}
+	if err := json.Unmarshal([]byte(s), &cfg); err != nil {
+		return nil, err
+	}
+	if cfg == nil { // the file says "null"
+		cfg = map[string]json.RawMessage{}
+	}
+	return cfg, nil
+}
+
+func formatDaemon(cfg map[string]json.RawMessage) string {
+	b, _ := json.MarshalIndent(cfg, "", "  ")
+	return string(b) + "\n"
+}
+
+// dockerRestored returns what daemon.json should hold after undo, and
+// whether the file should exist at all. If nothing else changed since the
+// fix, that is the original file byte for byte. If the user edited other
+// settings in the meantime, those stay and only registry-mirrors goes back.
+func dockerRestored(cur, prev string, had bool) (content string, keep bool) {
+	now, err := parseDaemon(cur)
+	old, oldErr := parseDaemon(prev)
+	if err != nil || oldErr != nil || strings.TrimSpace(cur) == "" {
+		return prev, had
+	}
+	mirrors, hadMirrors := old[registryMirrors]
+	delete(now, registryMirrors)
+	delete(old, registryMirrors)
+	if formatDaemon(now) == formatDaemon(old) {
+		return prev, had
+	}
+	if hadMirrors {
+		now[registryMirrors] = mirrors
+	}
+	return formatDaemon(now), true
+}
+
+// hasPath reports whether a mirror URL has more than a host. Older Docker
+// versions (20.10, for one) refuse to start with such a registry mirror.
+func hasPath(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && strings.Trim(u.Path, "/") != ""
+}
+
+// preferPlainHosts puts Docker mirrors without a path first, so one that
+// old Docker versions reject is only used when nothing else works.
+func preferPlainHosts(res []Result) {
+	sort.SliceStable(res, func(i, j int) bool {
+		a, b := res[i], res[j]
+		if a.OK != b.OK {
+			return a.OK
+		}
+		return !hasPath(a.URL) && hasPath(b.URL)
+	})
+}
+
+// dropPathMirrors removes fallbacks with a path: one of them is enough to
+// make an old Docker reject the whole file.
+func dropPathMirrors(urls []string) []string {
+	if len(urls) == 0 || hasPath(urls[0]) {
+		return urls
+	}
+	var out []string
+	for _, u := range urls {
+		if !hasPath(u) {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
 func restartDocker() error {
 	if _, err := exec.LookPath("systemctl"); err != nil {
-		fmt.Println("  restart Docker yourself to apply the change")
+		fmt.Fprintln(textOut, "  restart Docker yourself to apply the change")
 		return nil
 	}
 	if _, err := run("systemctl", "restart", "docker"); err != nil {
 		return err
 	}
-	fmt.Println("  Docker restarted")
+	fmt.Fprintln(textOut, "  Docker restarted")
 	return nil
 }
 
@@ -434,6 +531,11 @@ func loadState(system bool) (map[string]change, error) {
 	if err := json.Unmarshal(b, &st); err != nil {
 		// Never start fresh silently: that would lose the original settings.
 		return nil, fmt.Errorf("%s is corrupt: %v", statePath(system), err)
+	}
+	// The mirror may come from --mirrors=FILE or a newer list than the built-in
+	// one; without this, status and undo wouldn't recognize it in /etc/apt.
+	if ch, ok := st["apt"]; ok && ch.Set != nil {
+		noteAptHost(*ch.Set)
 	}
 	return st, nil
 }
@@ -521,6 +623,6 @@ func applyChange(tool string, ad adapter, urls []string) error {
 		}
 		return err
 	}
-	fmt.Printf("  %s %s now uses %s\n", okMark(), tool, describe(urls))
+	fmt.Fprintf(textOut, "  %s %s now uses %s\n", okMark(), tool, describe(urls))
 	return nil
 }
