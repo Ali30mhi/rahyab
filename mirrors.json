@@ -1,17 +1,22 @@
 {
   "pypi": [
     {"name": "Runflare", "url": "https://mirror-pypi.runflare.com/simple/"},
-    {"name": "Liara", "url": "https://package-mirror.liara.ir/repository/pypi/simple/"}
+    {"name": "Liara", "url": "https://package-mirror.liara.ir/repository/pypi/simple/"},
+    {"name": "Chabokan", "url": "https://mirror2.chabokan.net/registry/pypi/simple/"}
   ],
   "npm": [
     {"name": "Runflare", "url": "https://mirror-npm.runflare.com/"},
-    {"name": "Liara", "url": "https://package-mirror.liara.ir/repository/npm/"}
+    {"name": "Liara", "url": "https://package-mirror.liara.ir/repository/npm/"},
+    {"name": "Chabokan", "url": "https://mirror2.chabokan.net/registry/npm/"}
   ],
   "go": [
     {"name": "Liara", "url": "https://package-mirror.liara.ir/repository/go/"},
     {"name": "Runflare", "url": "https://mirror-go.runflare.com/"},
     {"name": "goproxy.cn", "url": "https://goproxy.cn"},
     {"name": "goproxy.io", "url": "https://goproxy.io"}
+  ],
+  "composer": [
+    {"name": "Runflare", "url": "https://mirror-composer.runflare.com/"}
   ],
   "docker": [
     {"name": "ArvanCloud", "url": "https://docker.arvancloud.ir"},
@@ -41,9 +46,11 @@
     {"name": "Runflare", "url": "https://mirror-linux.runflare.com/debian"}
   ],
   "alpine": [
-    {"name": "ArvanCloud", "url": "https://mirror.arvancloud.ir/alpine"}
+    {"name": "ArvanCloud", "url": "https://mirror.arvancloud.ir/alpine"},
+    {"name": "Runflare", "url": "https://mirror-linux.runflare.com/alpine"}
   ],
   "archlinux": [
-    {"name": "ArvanCloud", "url": "https://mirror.arvancloud.ir/archlinux"}
+    {"name": "ArvanCloud", "url": "https://mirror.arvancloud.ir/archlinux"},
+    {"name": "Runflare", "url": "https://mirror-linux.runflare.com/archlinux"}
   ]
 }
