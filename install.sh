@@ -1,6 +1,10 @@
 #!/bin/sh
 # Installs the latest rahyab (or $RAHYAB_VERSION) for this OS/CPU and
 # verifies its SHA-256 against the release's checksums.txt.
+#
+#   RAHYAB_VERSION=v0.3.2      install this version instead of the latest
+#   RAHYAB_DIR=~/.local/bin    install here instead of /usr/local/bin
+#   RAHYAB_SKIP_CHECKSUM=1     install even if checksums.txt can't be fetched
 set -eu
 
 repo="Ali30mhi/rahyab"
@@ -13,6 +17,7 @@ esac
 case "$(uname -m)" in
   x86_64|amd64) arch=amd64 ;;
   aarch64|arm64) arch=arm64 ;;
+  armv6l|armv7l) arch=arm ;;
   *) echo "unsupported CPU $(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -49,11 +54,14 @@ if curl -fsL --retry 3 -o "$tmp/checksums.txt" "$base/checksums.txt"; then
     exit 1
   fi
   echo "checksum ok"
+elif [ "${RAHYAB_SKIP_CHECKSUM:-}" = 1 ]; then
+  echo "warning: no checksums.txt, installing without verification" >&2
 else
-  echo "warning: this release has no checksums.txt, skipping verification" >&2
+  echo "couldn't download checksums.txt, so the file can't be verified; not installing" >&2
+  echo "(try again, or set RAHYAB_SKIP_CHECKSUM=1 to install anyway)" >&2
+  exit 1
 fi
 
-chmod +x "$tmp/$name"
 dest="${RAHYAB_DIR:-/usr/local/bin}"
 # The directory may not exist yet (e.g. /usr/local/bin on a new Mac).
 sudo=""
@@ -61,6 +69,11 @@ if ! mkdir -p "$dest" 2>/dev/null || [ ! -w "$dest" ]; then
   sudo=sudo
   sudo mkdir -p "$dest"
 fi
-$sudo mv "$tmp/$name" "$dest/rahyab"
+# Not mv: that would leave a program people run with sudo owned by a normal user.
+$sudo install -m 755 "$tmp/$name" "$dest/rahyab"
 echo "installed to $dest/rahyab"
 "$dest/rahyab" version
+case ":$PATH:" in
+  *":$dest:"*) ;;
+  *) echo "note: $dest is not in your PATH; add it to your shell profile" ;;
+esac

@@ -18,19 +18,11 @@ jobs:
           go-version: stable
           cache: false
 
+      - name: Test
+        run: go vet ./... && go test ./...
+
       - name: Build
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          mkdir -p dist
-          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
-            os=${t%/*}; arch=${t#*/}
-            ext=""; [ "$os" = windows ] && ext=".exe"
-            GOOS=$os GOARCH=$arch go build -trimpath \
-              -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" \
-              -o "dist/rahyab-${os}-${arch}${ext}" .
-          done
-          cd dist && sha256sum * > checksums.txt
+        run: make dist VERSION="$GITHUB_REF_NAME"
 
       - name: Publish
         env:

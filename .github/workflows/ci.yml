@@ -1,5 +1,11 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -14,8 +20,19 @@ jobs:
           go-version: stable
           cache: false
       - if: runner.os == 'Linux'
-        run: test -z "$(gofmt -l .)" && sh -n install.sh
+        run: test -z "$(gofmt -l .)" && sh -n install.sh && shellcheck -S warning install.sh
       - run: go vet ./...
       - run: go test ./...
       - if: runner.os == 'Linux'
         run: go test -race ./...
+
+  # Every platform the release workflow builds, so a tag never fails to build.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - run: make dist VERSION=ci
